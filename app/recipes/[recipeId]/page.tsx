@@ -63,7 +63,9 @@ export default async function RecipePage({
           <div className="mx-auto max-w-2xl">
             <h1 className="text-3xl font-bold">{recipe.title}</h1>
             <p className="mt-1 text-sm text-gray-500">
-              {recipe.source === "spoonacular" ? "From Spoonacular" : "User recipe"}
+              {recipe.source === "spoonacular"
+                ? "From Spoonacular"
+                : `By ${recipe.authorDisplayName ?? "Unknown"}`}
             </p>
 
             <div className="mt-4 grid grid-cols-2 gap-4 text-center text-sm sm:grid-cols-4">

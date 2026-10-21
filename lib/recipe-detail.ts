@@ -74,12 +74,16 @@ export type RecipeDetail = {
   spoonacularSourceUrl: string | null;
   language: string | null;
   createdAt: string;
+  // Only set for source = "user" (joined from users.display_name) - null
+  // for a Spoonacular recipe, which has no user_id to join against.
+  authorDisplayName: string | null;
   ingredients: RecipeIngredient[];
 };
 
 type RecipeRow = {
   recipe_id: string;
   user_id: string | null;
+  users: { display_name: string } | null;
   spoonacular_id: number | null;
   source: "spoonacular" | "user";
   title: string;
@@ -149,7 +153,7 @@ export async function getRecipeDetail(recipeId: string): Promise<RecipeDetail | 
 
   const { data: row, error } = await supabaseAdmin
     .from("recipes")
-    .select("*")
+    .select("*, users!recipes_user_id_fkey(display_name)")
     .eq("recipe_id", recipeId)
     .maybeSingle();
 
@@ -164,7 +168,7 @@ export async function getRecipeDetail(recipeId: string): Promise<RecipeDetail | 
       await fetchAndCacheSpoonacularDetail(recipeId, recipe.spoonacular_id);
       const { data: refreshed } = await supabaseAdmin
         .from("recipes")
-        .select("*")
+        .select("*, users!recipes_user_id_fkey(display_name)")
         .eq("recipe_id", recipeId)
         .maybeSingle();
       if (refreshed) {
@@ -250,6 +254,7 @@ function mapRecipeRow(row: RecipeRow, ingredients: RecipeIngredient[]): RecipeDe
     spoonacularSourceUrl: row.spoonacular_source_url,
     language: row.language,
     createdAt: row.created_at,
+    authorDisplayName: row.users?.display_name ?? null,
     ingredients,
   };
 }

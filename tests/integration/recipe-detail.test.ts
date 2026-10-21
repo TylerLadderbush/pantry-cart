@@ -155,13 +155,15 @@ describe("GET /recipes/[recipeId]", () => {
   it("user-sourced recipes are returned as-is, with no Spoonacular call attempted", async () => {
     const cookie = await signupAndGetCookie();
 
-    // Simulates the shape a future user-created recipe row will have -
-    // user-recipe creation itself isn't built yet (see REQUIREMENTS.md Week
-    // 7), but the detail page's source branching needs to already handle
-    // it correctly.
+    // A minimal but still-valid user recipe - the essential fields here
+    // are required by the user_recipes_require_essential_fields check
+    // constraint (see supabase/migrations/0011_user_recipes.sql), which
+    // POST /api/recipes (tested separately in user-recipes.test.ts) always
+    // satisfies - this test only cares about the detail page's source
+    // branching, so it inserts directly rather than going through upload.
     const { data: user } = await testSupabase
       .from("users")
-      .select("id")
+      .select("id, display_name")
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -173,6 +175,9 @@ describe("GET /recipes/[recipeId]", () => {
         source: "user",
         title: `Test User Recipe ${unique()}`,
         summary: "A hand-written summary, not HTML.",
+        instructions: "Step one.",
+        image_url: "https://example.com/test.webp",
+        ready_in_minutes: 10,
       })
       .select("recipe_id, title")
       .single();
@@ -186,7 +191,7 @@ describe("GET /recipes/[recipeId]", () => {
 
     expect(res.status).toBe(200);
     expect(html).toContain(userRecipe!.title);
-    expect(html).toContain("User recipe");
+    expect(html).toContain(`By ${user?.display_name}`);
 
     await testSupabase.from("recipes").delete().eq("recipe_id", userRecipe!.recipe_id);
   });

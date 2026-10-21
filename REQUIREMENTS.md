@@ -133,7 +133,7 @@ The System Context Diagram provides a very high level overview of how PantryCart
 - [x] Recipe detail page (/recipes/[recipeId]) showing every public.recipes field - handles both Spoonacular recipes (fetches and caches full detail + ingredients from Spoonacular on first view) and user recipes (already fully populated, no external call).
 - [x] Make routes for rating a recipe (public.recipe_ratings, one rating per user per recipe). Works for both Spoonacular and user recipes; when a recipe has zero local ratings, falls back to Spoonacular's own spoonacular_score (already cached from the detail fetch above - no extra API call) scaled to a 1-5 star equivalent.
 - [x] Make routes for commenting on a recipe (public.recipe_comments, author's display name + avatar shown per comment). User-submitted only - no Spoonacular equivalent.
-- [ ] Make routes for user made recipes.
+- [x] Make routes for user made recipes (POST /api/recipes, with an upload form at /recipes/new - image uploaded/resized via the same sharp+Supabase Storage pattern as avatars, into a new recipe-images bucket). Required fields (name, description, instructions, ingredients, image, ready time) are enforced both in the route and via a DB check constraint; macros and separate prep/cook times are optional. Renders on /recipes/[recipeId] using the exact same template as Spoonacular recipes - summary/instructions render as plain escaped text rather than HTML, since this is real user input.
 
 ### Benchmark 3 - Recipe and shopping list generation
 
@@ -183,7 +183,7 @@ The System Context Diagram provides a very high level overview of how PantryCart
 
 ### Week 7 - User Created Recipes
 
-- [ ] Make routes for user made recipes.
+- [x] Make routes for user made recipes (POST /api/recipes, with an upload form at /recipes/new - image uploaded/resized via the same sharp+Supabase Storage pattern as avatars, into a new recipe-images bucket). Required fields (name, description, instructions, ingredients, image, ready time) are enforced both in the route and via a DB check constraint; macros and separate prep/cook times are optional. Renders on /recipes/[recipeId] using the exact same template as Spoonacular recipes - summary/instructions render as plain escaped text rather than HTML, since this is real user input.
 
 ### Week 8 & 9 - AI Recipe Generator
 
@@ -213,3 +213,4 @@ Security/auth hardening and maintenance identified during development, deliberat
 - [ ] Rate limiting on login, signup, and password-change endpoints, to prevent brute-force password guessing.
 - [ ] Email verification at signup, so accounts can't be created with an email address the signer-upper doesn't own.
 - [ ] Expired session cleanup (e.g. delete a user's own expired session rows on their next login, and/or a scheduled `pg_cron` job) - the sessions table currently grows forever since nothing ever deletes expired rows. Not urgent at the current ~1000-user scale (rough math puts it at tens of MB/year even under active use), but worth doing before it's a real storage concern.
+- [ ] Re-run the full test suite once Spoonacular's daily quota resets and confirm it's still clean. A run on 2026-10-14 hit one failure (`GET /api/recipes/search` returning 502) that traced directly to the free tier's 50-point/day quota being exhausted (confirmed via a direct 402 response from Spoonacular), not a code bug - two full runs immediately before that (122/122 each) were clean. Worth double-checking since the new bulk rating-backfill feature draws down the daily quota faster than plain search did (Spoonacular's bulk/detail calls cost more points each than a search call).
