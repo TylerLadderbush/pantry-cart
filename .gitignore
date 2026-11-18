@@ -33,6 +33,11 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# kept locally only - documents the app's security/architecture design,
+# not tracked going forward (still exists on disk, still read by Claude
+# Code's CLAUDE.md @-import, just no longer part of the repo history)
+REQUIREMENTS.md
+
 # vercel
 .vercel
 
