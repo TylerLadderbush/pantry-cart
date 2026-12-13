@@ -42,7 +42,10 @@ async function signupAndGetCookie(): Promise<string> {
   const email = `test-${unique()}@example.com`;
   const res = await fetch(`${BASE_URL}/api/auth/signup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // A fresh X-Forwarded-For per call simulates a distinct real-world
+    // signer-upper, so this suite's many throwaway test accounts don't
+    // trip the per-IP signup rate limit.
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: JSON.stringify({ username: `user_${unique()}`, email, password: VALID_PASSWORD }),
   }).then(drained);
   return sessionCookieFrom(res) ?? "";

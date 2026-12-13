@@ -9,6 +9,20 @@ import {
 } from "@/lib/recipe-image";
 import { createUserRecipe, type IngredientInput } from "@/lib/user-recipes";
 
+// Mirrors the AI generator's own schema bounds (lib/recipe-generation.ts)
+// for the array lengths, for consistency between the two ways a recipe
+// enters public.recipes - a human can of course type more than this, but
+// the point is bounding worst-case size (each ingredient is its own pair
+// of DB round-trips in createUserRecipe), not accommodating every real
+// recipe's exact ingredient count.
+const MAX_TITLE_LENGTH = 200;
+const MAX_SUMMARY_LENGTH = 2000;
+const MAX_INSTRUCTION_STEPS = 20;
+const MAX_INSTRUCTION_STEP_LENGTH = 2000;
+const MAX_INGREDIENTS = 20;
+const MAX_INGREDIENT_NAME_LENGTH = 200;
+const MAX_INGREDIENT_AMOUNT_LENGTH = 100;
+
 function parseNumber(value: FormDataEntryValue | null): number | null {
   if (typeof value !== "string" || value.trim() === "") return null;
   const parsed = Number(value);
@@ -27,8 +41,9 @@ function parseIngredients(value: FormDataEntryValue | null): IngredientInput[] {
 
   return parsed
     .map((item) => ({
-      name: typeof item?.name === "string" ? item.name.trim() : "",
-      amount: typeof item?.amount === "string" ? item.amount.trim() : "",
+      name: typeof item?.name === "string" ? item.name.trim().slice(0, MAX_INGREDIENT_NAME_LENGTH) : "",
+      amount:
+        typeof item?.amount === "string" ? item.amount.trim().slice(0, MAX_INGREDIENT_AMOUNT_LENGTH) : "",
     }))
     .filter((ingredient) => ingredient.name.length > 0);
 }
@@ -57,16 +72,30 @@ export async function POST(request: Request) {
     .filter(Boolean);
 
   const fieldErrors: Record<string, string> = {};
-  if (!title) fieldErrors.title = "Name is required.";
-  if (!summary) fieldErrors.summary = "Description is required.";
+  if (!title) {
+    fieldErrors.title = "Name is required.";
+  } else if (title.length > MAX_TITLE_LENGTH) {
+    fieldErrors.title = `Name must be ${MAX_TITLE_LENGTH} characters or fewer.`;
+  }
+  if (!summary) {
+    fieldErrors.summary = "Description is required.";
+  } else if (summary.length > MAX_SUMMARY_LENGTH) {
+    fieldErrors.summary = `Description must be ${MAX_SUMMARY_LENGTH} characters or fewer.`;
+  }
   if (instructionSteps.length === 0) {
     fieldErrors.instructions = "At least one instruction step is required.";
+  } else if (instructionSteps.length > MAX_INSTRUCTION_STEPS) {
+    fieldErrors.instructions = `At most ${MAX_INSTRUCTION_STEPS} instruction steps are allowed.`;
+  } else if (instructionSteps.some((step) => step.length > MAX_INSTRUCTION_STEP_LENGTH)) {
+    fieldErrors.instructions = `Each instruction step must be ${MAX_INSTRUCTION_STEP_LENGTH} characters or fewer.`;
   }
   if (readyInMinutes === null || readyInMinutes <= 0) {
     fieldErrors.readyInMinutes = "Ready time is required.";
   }
   if (ingredients.length === 0) {
     fieldErrors.ingredients = "At least one ingredient is required.";
+  } else if (ingredients.length > MAX_INGREDIENTS) {
+    fieldErrors.ingredients = `At most ${MAX_INGREDIENTS} ingredients are allowed.`;
   }
 
   if (!(image instanceof File) || image.size === 0) {

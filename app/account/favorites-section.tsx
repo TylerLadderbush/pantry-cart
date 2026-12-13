@@ -8,6 +8,7 @@ type FavoriteRecipe = {
   id: number | null;
   title: string;
   image: string | null;
+  isAiGenerated: boolean;
 };
 
 // How long an unfavorited recipe stays undo-able before it's gone from
@@ -153,7 +154,12 @@ export default function FavoritesSection({
                     />
                   )}
                 </div>
-                <p className="px-3 py-2 text-sm font-medium text-gray-900">{recipe.title}</p>
+                <div className="px-3 py-2">
+                  <p className="text-sm font-medium text-gray-900">{recipe.title}</p>
+                  {recipe.isAiGenerated && (
+                    <p className="text-xs text-gray-500">AI generated</p>
+                  )}
+                </div>
               </Link>
             </div>
           ))}

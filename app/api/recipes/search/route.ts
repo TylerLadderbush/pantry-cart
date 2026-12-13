@@ -15,12 +15,23 @@ export async function GET(request: NextRequest) {
   const offsetParam = Number.parseInt(searchParams.get("offset") ?? "0", 10);
   const offset = Number.isFinite(offsetParam) && offsetParam >= 0 ? offsetParam : 0;
 
+  const maxCaloriesParam = searchParams.get("maxCalories");
+  let maxCalories: number | undefined;
+  if (maxCaloriesParam) {
+    const parsed = Number.parseInt(maxCaloriesParam, 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return NextResponse.json({ message: "maxCalories must be a positive number." }, { status: 400 });
+    }
+    maxCalories = parsed;
+  }
+
   try {
     const recipes = await searchRecipes({
       query: searchParams.get("query") ?? undefined,
       cuisine: searchParams.get("cuisine") ?? undefined,
       diet: searchParams.get("diet") ?? undefined,
       intolerances: searchParams.get("intolerances") ?? undefined,
+      maxCalories,
       number: RECIPE_BATCH_SIZE,
       offset,
     });

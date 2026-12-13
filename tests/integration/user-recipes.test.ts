@@ -38,7 +38,10 @@ async function signupAndGetUser(): Promise<{
   const email = `test-${unique()}@example.com`;
   const res = await fetch(`${BASE_URL}/api/auth/signup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // A fresh X-Forwarded-For per call simulates a distinct real-world
+    // signer-upper, so this suite's many throwaway test accounts don't
+    // trip the per-IP signup rate limit.
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: JSON.stringify({ username: `user_${unique()}`, email, password: VALID_PASSWORD }),
   }).then(drained);
   const body = await res.json();
@@ -203,6 +206,8 @@ describe("POST /api/recipes", () => {
     const names = ingredientRows?.map((row) => (row.ingredients as unknown as { name: string }).name);
     expect(names).toContain("flour");
     expect(names).toContain("milk");
+
+    await testSupabase.from("recipes").delete().eq("recipe_id", body.recipeId);
   });
 
   it("accepts optional macro and timing fields and stores them", async () => {
@@ -239,6 +244,8 @@ describe("POST /api/recipes", () => {
       fat_grams: 9,
       carbs_grams: 40,
     });
+
+    await testSupabase.from("recipes").delete().eq("recipe_id", body.recipeId);
   });
 
   it("omitting optional fields leaves them null rather than defaulting to zero", async () => {
@@ -265,6 +272,8 @@ describe("POST /api/recipes", () => {
       cooking_minutes: null,
       calories: null,
     });
+
+    await testSupabase.from("recipes").delete().eq("recipe_id", body.recipeId);
   });
 
   it("renders on the recipe detail page exactly like a Spoonacular recipe, as plain text (not HTML)", async () => {
@@ -293,5 +302,57 @@ describe("POST /api/recipes", () => {
     // Rendered as escaped text, not interpreted HTML - a real <b> tag from
     // Spoonacular is trusted, but user-submitted text never is.
     expect(html).toContain("&lt;b&gt;This should NOT render as bold&lt;/b&gt;");
+
+    await testSupabase.from("recipes").delete().eq("recipe_id", created.recipeId);
+  });
+
+  it("rejects more than 20 ingredients", async () => {
+    const { cookie } = await signupAndGetUser();
+    const tooManyIngredients = Array.from({ length: 21 }, (_, i) => ({
+      name: `ingredient-${i}`,
+      amount: "1",
+    }));
+    const formData = validRecipeFormData({ ingredients: JSON.stringify(tooManyIngredients) });
+
+    const res = await fetch(`${BASE_URL}/api/recipes`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body: formData,
+    }).then(drained);
+    const body = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(body.errors).toHaveProperty("ingredients");
+  });
+
+  it("rejects more than 20 instruction steps", async () => {
+    const { cookie } = await signupAndGetUser();
+    const tooManySteps = Array.from({ length: 21 }, (_, i) => `Step ${i}.`).join("\n");
+    const formData = validRecipeFormData({ instructions: tooManySteps });
+
+    const res = await fetch(`${BASE_URL}/api/recipes`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body: formData,
+    }).then(drained);
+    const body = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(body.errors).toHaveProperty("instructions");
+  });
+
+  it("rejects a title longer than 200 characters", async () => {
+    const { cookie } = await signupAndGetUser();
+    const formData = validRecipeFormData({ title: "a".repeat(201) });
+
+    const res = await fetch(`${BASE_URL}/api/recipes`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body: formData,
+    }).then(drained);
+    const body = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(body.errors).toHaveProperty("title");
   });
 });

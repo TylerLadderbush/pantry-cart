@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { verifySession } from "@/lib/auth/session";
 import { addFavorite, removeFavorite, RecipeNotFoundError } from "@/lib/favorites";
 import { isUuid } from "@/lib/uuid";
+import {
+  checkAndLogRateLimitAttempt,
+  CONTENT_ACTION_LIMIT,
+  CONTENT_ACTION_WINDOW_MS,
+} from "@/lib/rate-limit";
 
 export async function PUT(
   _request: Request,
@@ -15,6 +20,22 @@ export async function PUT(
   const { recipeId } = await params;
   if (!isUuid(recipeId)) {
     return NextResponse.json({ message: "Invalid recipe id." }, { status: 400 });
+  }
+
+  // Only the creating action (favoriting) is limited, not unfavoriting -
+  // the spam concern is flooding the site with new rows, not removing
+  // your own.
+  const { allowed } = await checkAndLogRateLimitAttempt(
+    "favorite",
+    session.userId,
+    CONTENT_ACTION_LIMIT,
+    CONTENT_ACTION_WINDOW_MS
+  );
+  if (!allowed) {
+    return NextResponse.json(
+      { message: "Too many favorites in a short time. Please try again later." },
+      { status: 429 }
+    );
   }
 
   try {

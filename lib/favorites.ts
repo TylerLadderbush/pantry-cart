@@ -4,12 +4,15 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 
 export type FavoriteRecipe = {
   recipeId: string;
-  // Null for a future user-created recipe (no spoonacular_id). Every
-  // favorite today is Spoonacular-sourced, but the shape should already
-  // allow for that without another migration.
+  // Null for a user-created or AI-generated favorite (no spoonacular_id).
   id: number | null;
   title: string;
   image: string | null;
+  // Surfaced so the profile page can label an AI-generated favorite
+  // distinctly from a human-curated one (Spoonacular or user-created) -
+  // the only place this distinction matters, since AI-generated recipes
+  // never appear in home page search results at all.
+  isAiGenerated: boolean;
 };
 
 // Postgres error code for a foreign key violation - thrown here when
@@ -77,7 +80,7 @@ export async function listFavoriteRecipeIds(userId: string): Promise<Set<string>
 export async function listFavorites(userId: string): Promise<FavoriteRecipe[]> {
   const { data, error } = await supabaseAdmin
     .from("favorites")
-    .select("recipe_id, created_at, recipes(spoonacular_id, title, image_url)")
+    .select("recipe_id, created_at, recipes(spoonacular_id, title, image_url, source, hidden_at)")
     .eq("user_id", userId)
     .order("created_at", { ascending: false });
 
@@ -86,18 +89,23 @@ export async function listFavorites(userId: string): Promise<FavoriteRecipe[]> {
   }
 
   return data
-    .filter((row) => row.recipes)
+    .filter((row) => {
+      const recipe = row.recipes as unknown as { hidden_at: string | null } | null;
+      return recipe && !recipe.hidden_at;
+    })
     .map((row) => {
       const recipe = row.recipes as unknown as {
         spoonacular_id: number | null;
         title: string;
         image_url: string | null;
+        source: string;
       };
       return {
         recipeId: row.recipe_id as string,
         id: recipe.spoonacular_id,
         title: recipe.title,
         image: recipe.image_url,
+        isAiGenerated: recipe.source === "ai",
       };
     });
 }

@@ -41,7 +41,10 @@ async function signupAndGetUser() {
   const email = `test-${unique()}@example.com`;
   const res = await fetch(`${BASE_URL}/api/auth/signup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // A fresh X-Forwarded-For per call simulates a distinct real-world
+    // signer-upper, so this suite's many throwaway test accounts don't
+    // trip the per-IP signup rate limit.
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: JSON.stringify({ username: `user_${unique()}`, email, password: VALID_PASSWORD }),
   }).then(drained);
   const body = await res.json();
@@ -61,6 +64,26 @@ async function getRealRecipeId(cookie: string): Promise<string> {
     throw new Error("No cached recipe with a recipeId available to favorite in this test run.");
   }
   return withId.recipeId as string;
+}
+
+// Unlike getRealRecipeId above, this guarantees an actual Spoonacular
+// recipe rather than just "any recipe with a recipeId" - our own data
+// (user/AI-generated) ranks ahead of Spoonacular's in every search (see
+// lib/recipes.ts), and a saved AI recipe from a prior test run can easily
+// title-match "soup" too. Only a true Spoonacular result carries a non-null
+// `id` (its Spoonacular numeric id - always null for our own recipes).
+async function getSpoonacularRecipeId(cookie: string): Promise<string> {
+  const res = await fetch(`${BASE_URL}/api/recipes/search?query=soup`, {
+    headers: { Cookie: cookie },
+  }).then(drained);
+  const body = await res.json();
+  const spoonacular = body.recipes.find(
+    (recipe: { id: number | null; recipeId: string | null }) => recipe.id !== null && recipe.recipeId
+  );
+  if (!spoonacular) {
+    throw new Error("No cached Spoonacular recipe with a recipeId available in this test run.");
+  }
+  return spoonacular.recipeId as string;
 }
 
 beforeAll(async () => {
@@ -220,4 +243,59 @@ describe("favorites isolation between users", () => {
     expect(error).toBeNull();
     expect(data?.length).toBe(0);
   });
+});
+
+describe("favorites page labels an AI-generated favorite distinctly", () => {
+  it("shows 'AI generated' only for a saved AI recipe, not for a Spoonacular one", async () => {
+    const { cookie } = await signupAndGetUser();
+
+    // An AI-generated recipe only ever reaches public.recipes - and
+    // becomes favoritable - via the generate+save flow (see
+    // recipe-generation.test.ts), not a direct insert.
+    const generateRes = await fetch(`${BASE_URL}/api/recipes/generate`, {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ haveIngredients: "eggs", direction: "" }),
+    }).then(drained);
+    const generated = await generateRes.json();
+
+    const saveRes = await fetch(`${BASE_URL}/api/recipes/generate/save`, {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ recipe: generated.recipe, imageUrl: generated.imageUrl }),
+    }).then(drained);
+    const saved = await saveRes.json();
+
+    // A normal Spoonacular favorite too, so the test can confirm the label
+    // is specific to the AI recipe, not shown for every favorite.
+    const spoonacularRecipeId = await getSpoonacularRecipeId(cookie);
+    await fetch(`${BASE_URL}/api/favorites/${spoonacularRecipeId}`, {
+      method: "PUT",
+      headers: { Cookie: cookie },
+    }).then(drained);
+
+    const pageRes = await fetch(`${BASE_URL}/account`, { headers: { Cookie: cookie } }).then(
+      drained
+    );
+    const html = await pageRes.text();
+
+    expect(pageRes.status).toBe(200);
+    // React HTML-escapes text content, so a generated title containing "&"
+    // (etc.) won't appear in the raw response byte-for-byte - escape the
+    // same way before checking containment.
+    const escapedTitle = generated.recipe.title
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    expect(html).toContain(escapedTitle);
+    // Exactly one "AI generated" label - the Spoonacular favorite sitting
+    // right next to it in the same grid must not get one.
+    const labelCount = (html.match(/AI generated/g) ?? []).length;
+    expect(labelCount).toBe(1);
+
+    await testSupabase.from("favorites").delete().eq("recipe_id", saved.recipeId);
+    // The recipe itself is deliberately left in place - a naturally-titled
+    // AI recipe, not an obviously-fake bulk-test name, and the user asked
+    // for those to stay on the site like any other saved recipe.
+  }, 30000);
 });

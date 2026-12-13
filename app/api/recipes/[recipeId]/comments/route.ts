@@ -3,6 +3,11 @@ import { verifySession } from "@/lib/auth/session";
 import { addComment, validateCommentBody } from "@/lib/comments";
 import { RecipeNotFoundError } from "@/lib/favorites";
 import { isUuid } from "@/lib/uuid";
+import {
+  checkAndLogRateLimitAttempt,
+  CONTENT_ACTION_LIMIT,
+  CONTENT_ACTION_WINDOW_MS,
+} from "@/lib/rate-limit";
 
 export async function POST(
   request: Request,
@@ -16,6 +21,19 @@ export async function POST(
   const { recipeId } = await params;
   if (!isUuid(recipeId)) {
     return NextResponse.json({ message: "Invalid recipe id." }, { status: 400 });
+  }
+
+  const { allowed } = await checkAndLogRateLimitAttempt(
+    "comment",
+    session.userId,
+    CONTENT_ACTION_LIMIT,
+    CONTENT_ACTION_WINDOW_MS
+  );
+  if (!allowed) {
+    return NextResponse.json(
+      { message: "Too many comments in a short time. Please try again later." },
+      { status: 429 }
+    );
   }
 
   const requestBody = await request.json().catch(() => null);

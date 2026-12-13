@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { DEFAULT_AVATAR_PATH } from "@/lib/avatar";
 import { getCurrentUser } from "@/lib/auth/dal";
+import { isAdmin } from "@/lib/admins";
 
 /**
  * The one and only top bar for authenticated pages (/home, /account, and
@@ -14,13 +15,36 @@ import { getCurrentUser } from "@/lib/auth/dal";
 export default async function AppHeader() {
   const user = await getCurrentUser();
   const avatarUrl = user?.avatar_url ?? null;
+  const admin = user ? await isAdmin(user.id) : false;
 
   return (
     <header className="border-b bg-white">
       <div className="mx-auto flex max-w-7xl items-center justify-between px-8 py-5">
-        <Link href="/home" className="text-4xl font-bold text-green-700">
-          PantryCart
-        </Link>
+        <div className="flex items-center gap-8">
+          <Link href="/home" className="text-4xl font-bold text-green-700">
+            PantryCart
+          </Link>
+          <Link
+            href="/recipes/generate"
+            className="text-sm font-semibold text-gray-700 hover:text-green-700"
+          >
+            Generate Recipe
+          </Link>
+          <Link
+            href="/recipes/shopping-list"
+            className="text-sm font-semibold text-gray-700 hover:text-green-700"
+          >
+            Shopping List
+          </Link>
+          {admin && (
+            <Link
+              href="/admin"
+              className="text-sm font-semibold text-gray-700 hover:text-green-700"
+            >
+              Admin
+            </Link>
+          )}
+        </div>
 
         <Link
           href="/account"

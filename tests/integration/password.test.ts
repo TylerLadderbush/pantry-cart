@@ -4,6 +4,7 @@
  * auth.test.ts).
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import { testSupabase } from "../supabase-test-client";
 
 const BASE_URL = process.env.TEST_BASE_URL ?? "http://localhost:3000";
 const VALID_PASSWORD = "Sup3r$ecurePass!";
@@ -34,10 +35,13 @@ function sessionCookieFrom(response: Response): string | null {
   return raw.split(";")[0];
 }
 
+// A fresh X-Forwarded-For per call simulates a distinct real-world caller,
+// so this suite's many throwaway signups/logins don't trip the per-IP
+// rate limits on these endpoints.
 async function signup(body: unknown) {
   return fetch(`${BASE_URL}/api/auth/signup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: JSON.stringify(body),
   }).then(drained);
 }
@@ -45,7 +49,7 @@ async function signup(body: unknown) {
 async function login(body: unknown) {
   return fetch(`${BASE_URL}/api/auth/login`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: JSON.stringify(body),
   }).then(drained);
 }
@@ -58,6 +62,12 @@ async function changePassword(cookie: string | null, body: unknown) {
       ...(cookie ? { Cookie: cookie } : {}),
     },
     body: JSON.stringify(body),
+  }).then(drained);
+}
+
+async function me(cookie: string | null) {
+  return fetch(`${BASE_URL}/api/auth/me`, {
+    headers: { ...(cookie ? { Cookie: cookie } : {}) },
   }).then(drained);
 }
 
@@ -149,5 +159,49 @@ describe("PATCH /api/auth/password (change password)", () => {
 
     const loginWithNew = await login({ email, password: NEW_PASSWORD });
     expect(loginWithNew.status).toBe(200);
+  });
+
+  it("invalidates every other active session, but keeps the one that made the change", async () => {
+    const { cookie: sessionA, email } = await signupAndGetCookie();
+
+    // A second login for the same account simulates a second device/tab
+    // already signed in - exactly the session a compromised password
+    // would otherwise leave untouched.
+    const loginRes = await login({ email, password: VALID_PASSWORD });
+    const sessionB = sessionCookieFrom(loginRes);
+    expect(await me(sessionB).then((r) => r.status)).toBe(200);
+
+    const changeRes = await changePassword(sessionA, {
+      currentPassword: VALID_PASSWORD,
+      newPassword: NEW_PASSWORD,
+    });
+    expect(changeRes.status).toBe(200);
+
+    expect(await me(sessionB).then((r) => r.status)).toBe(401);
+    expect(await me(sessionA).then((r) => r.status)).toBe(200);
+  });
+});
+
+describe("per-user rate limiting on password changes", () => {
+  it("rejects a change once the limit is reached", async () => {
+    const { cookie } = await signupAndGetCookie();
+    const meRes = await me(cookie);
+    const { user } = await meRes.json();
+
+    // Directly seed 5 prior attempts for this user, bypassing the real
+    // flow entirely - same approach as recipe-generation.test.ts's own
+    // rate-limit boundary test.
+    const rows = Array.from({ length: 5 }, () => ({
+      kind: "password_change",
+      identifier: user.id,
+    }));
+    const { error: seedError } = await testSupabase.from("rate_limit_attempts").insert(rows);
+    expect(seedError).toBeNull();
+
+    const res = await changePassword(cookie, {
+      currentPassword: VALID_PASSWORD,
+      newPassword: NEW_PASSWORD,
+    });
+    expect(res.status).toBe(429);
   });
 });

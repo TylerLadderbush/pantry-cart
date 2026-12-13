@@ -17,6 +17,9 @@ export type RecipeIngredient = {
   unit: string | null;
   originalText: string | null;
   preparation: string[] | null;
+  // Only ever set (non-null) for an AI-generated recipe's ingredients - see
+  // the on_hand column comment in supabase/migrations for why.
+  onHand: boolean | null;
 };
 
 type AnalyzedInstructionStep = {
@@ -33,7 +36,7 @@ export type RecipeDetail = {
   recipeId: string;
   userId: string | null;
   spoonacularId: number | null;
-  source: "spoonacular" | "user";
+  source: "spoonacular" | "user" | "ai";
   title: string;
   imageUrl: string | null;
   imageType: string | null;
@@ -85,7 +88,7 @@ type RecipeRow = {
   user_id: string | null;
   users: { display_name: string } | null;
   spoonacular_id: number | null;
-  source: "spoonacular" | "user";
+  source: "spoonacular" | "user" | "ai";
   title: string;
   image_url: string | null;
   image_type: string | null;
@@ -125,6 +128,7 @@ type RecipeRow = {
   license: string | null;
   spoonacular_source_url: string | null;
   language: string | null;
+  hidden_at: string | null;
   created_at: string;
 };
 
@@ -161,6 +165,14 @@ export async function getRecipeDetail(recipeId: string): Promise<RecipeDetail | 
     return null;
   }
 
+  // Hidden by an admin - treated as not found for everyone, same as a
+  // recipe_id that never existed. No separate "view hidden content" path
+  // for admins through this function; the admin reports queue shows what
+  // it needs to independently.
+  if ((row as RecipeRow).hidden_at) {
+    return null;
+  }
+
   let recipe = row as RecipeRow;
 
   if (recipe.source === "spoonacular" && recipe.summary === null && recipe.spoonacular_id) {
@@ -189,7 +201,7 @@ export async function getRecipeDetail(recipeId: string): Promise<RecipeDetail | 
 async function getRecipeIngredients(recipeId: string): Promise<RecipeIngredient[]> {
   const { data, error } = await supabaseAdmin
     .from("recipe_ingredients")
-    .select("ingredient_id, quantity, unit, original_text, preparation, ingredients(name)")
+    .select("ingredient_id, quantity, unit, original_text, preparation, on_hand, ingredients(name)")
     .eq("recipe_id", recipeId);
 
   if (error || !data) {
@@ -203,6 +215,7 @@ async function getRecipeIngredients(recipeId: string): Promise<RecipeIngredient[
     unit: row.unit,
     originalText: row.original_text,
     preparation: row.preparation,
+    onHand: row.on_hand,
   }));
 }
 
@@ -318,28 +331,17 @@ function buildRecipeUpdatePayload(data: SpoonacularRecipeInfo) {
 }
 
 // Applies one Spoonacular /information-shaped object to one recipe row -
-// shared by the single-recipe fetch (recipe detail page) and the bulk
-// backfill (search results missing a rating), so both stay in sync.
+// used by the single-recipe fetch (recipe detail page) below. The bulk
+// backfill (search results missing a rating) uses
+// cacheRecipeDetailsFromSpoonacularInfoBulk instead, so a whole page of
+// recipes is written in a handful of queries total rather than one round
+// trip per recipe per ingredient - this single-recipe version is just that
+// same bulk path called with one entry.
 async function cacheRecipeDetailFromSpoonacularInfo(
   recipeId: string,
   data: SpoonacularRecipeInfo
 ): Promise<void> {
-  const { error: updateError } = await supabaseAdmin
-    .from("recipes")
-    .update(buildRecipeUpdatePayload(data))
-    .eq("recipe_id", recipeId);
-
-  if (updateError) {
-    throw new Error(`Failed to save recipe detail: ${updateError.message}`);
-  }
-
-  const ingredients: SpoonacularExtendedIngredient[] = Array.isArray(data.extendedIngredients)
-    ? data.extendedIngredients
-    : [];
-
-  for (const ingredient of ingredients) {
-    await upsertRecipeIngredient(recipeId, ingredient);
-  }
+  await cacheRecipeDetailsFromSpoonacularInfoBulk([{ recipeId, data }]);
 }
 
 async function fetchAndCacheSpoonacularDetail(
@@ -409,12 +411,14 @@ export async function backfillMissingRatingData(recipeIds: string[]): Promise<vo
     }
 
     const results: SpoonacularRecipeInfo[] = await res.json();
-    for (const item of results) {
-      const recipeId = recipeIdBySpoonacularId.get(item.id);
-      if (recipeId) {
-        await cacheRecipeDetailFromSpoonacularInfo(recipeId, item);
-      }
-    }
+    const entries = results
+      .map((data) => ({ recipeId: recipeIdBySpoonacularId.get(data.id), data }))
+      .filter(
+        (entry): entry is { recipeId: string; data: SpoonacularRecipeInfo } =>
+          entry.recipeId !== undefined
+      );
+
+    await cacheRecipeDetailsFromSpoonacularInfoBulk(entries);
   } catch (bulkError) {
     // Best-effort, same as the single-recipe path - a Spoonacular outage
     // here should never break the page that triggered it.
@@ -422,34 +426,117 @@ export async function backfillMissingRatingData(recipeIds: string[]): Promise<vo
   }
 }
 
-async function upsertRecipeIngredient(
-  recipeId: string,
-  ingredient: SpoonacularExtendedIngredient
+// Writes any number of recipes' detail + ingredients in a fixed, small
+// number of queries total - one recipes upsert and (via
+// upsertRecipeIngredients below) one ingredients upsert and one
+// recipe_ingredients upsert, each covering every recipe in the batch at
+// once, rather than one round trip per recipe and per ingredient. Called
+// with a single entry from the recipe detail page's one-off fetch above,
+// and with up to a full search page's worth of recipes from the bulk
+// backfill above that.
+async function cacheRecipeDetailsFromSpoonacularInfoBulk(
+  entries: { recipeId: string; data: SpoonacularRecipeInfo }[]
 ): Promise<void> {
-  const { data: ingredientRow, error: ingredientError } = await supabaseAdmin
-    .from("ingredients")
-    .upsert({ name: ingredient.name, category: ingredient.aisle ?? null }, { onConflict: "name" })
-    .select("ingredient_id")
-    .single();
-
-  if (ingredientError || !ingredientRow) {
-    console.error("Failed to cache ingredient:", ingredientError);
+  if (entries.length === 0) {
     return;
   }
 
-  const { error: linkError } = await supabaseAdmin.from("recipe_ingredients").upsert(
-    {
+  const recipeRows = entries.map(({ recipeId, data }) => ({
+    recipe_id: recipeId,
+    // Postgres validates NOT NULL and check constraints against the full
+    // candidate row when building INSERT ... ON CONFLICT DO UPDATE, even
+    // though every one of these recipe_ids already exists and this will
+    // always redirect to the UPDATE branch - so source/spoonacular_id/
+    // user_id have to be included explicitly (and correctly - this
+    // function is only ever called for recipes already known to be
+    // source = 'spoonacular') or the "candidate insert" tuple itself is
+    // rejected before conflict resolution ever runs.
+    source: "spoonacular" as const,
+    spoonacular_id: data.id,
+    user_id: null,
+    ...buildRecipeUpdatePayload(data),
+  }));
+
+  const { error: updateError } = await supabaseAdmin
+    .from("recipes")
+    .upsert(recipeRows, { onConflict: "recipe_id" });
+
+  if (updateError) {
+    throw new Error(`Failed to save recipe detail: ${updateError.message}`);
+  }
+
+  const flatIngredients: { recipeId: string; ingredient: SpoonacularExtendedIngredient }[] = [];
+  for (const { recipeId, data } of entries) {
+    const ingredients: SpoonacularExtendedIngredient[] = Array.isArray(data.extendedIngredients)
+      ? data.extendedIngredients
+      : [];
+    for (const ingredient of ingredients) {
+      flatIngredients.push({ recipeId, ingredient });
+    }
+  }
+
+  if (flatIngredients.length > 0) {
+    await upsertRecipeIngredients(flatIngredients);
+  }
+}
+
+// Shared by every call site above - takes every (recipe, ingredient) pair
+// across the whole batch and writes them in exactly two queries: one
+// upsert of every distinct ingredient name, then one upsert of every
+// recipe/ingredient link row. Both are deduped first - many recipes share
+// an ingredient name (e.g. "salt"), and Postgres rejects an upsert that
+// targets the same conflict key twice within one statement
+// ("ON CONFLICT DO UPDATE command cannot affect row a second time").
+async function upsertRecipeIngredients(
+  entries: { recipeId: string; ingredient: SpoonacularExtendedIngredient }[]
+): Promise<void> {
+  const ingredientByName = new Map<string, SpoonacularExtendedIngredient>();
+  for (const { ingredient } of entries) {
+    ingredientByName.set(ingredient.name, ingredient);
+  }
+
+  const { data: ingredientRows, error: ingredientError } = await supabaseAdmin
+    .from("ingredients")
+    .upsert(
+      Array.from(ingredientByName.values()).map((ingredient) => ({
+        name: ingredient.name,
+        category: ingredient.aisle ?? null,
+      })),
+      { onConflict: "name" }
+    )
+    .select("ingredient_id, name");
+
+  if (ingredientError || !ingredientRows) {
+    console.error("Failed to cache ingredients:", ingredientError);
+    return;
+  }
+
+  const ingredientIdByName = new Map(
+    ingredientRows.map((row) => [row.name as string, row.ingredient_id as string])
+  );
+
+  const linkRowByKey = new Map<string, Record<string, unknown>>();
+  for (const { recipeId, ingredient } of entries) {
+    const ingredientId = ingredientIdByName.get(ingredient.name);
+    if (!ingredientId) continue;
+    // Deduped by (recipe, ingredient) too - the same pair appearing twice
+    // in one recipe's own ingredient list would hit the same conflict-key
+    // issue as the ingredient-name upsert above.
+    linkRowByKey.set(`${recipeId}:${ingredientId}`, {
       recipe_id: recipeId,
-      ingredient_id: ingredientRow.ingredient_id,
+      ingredient_id: ingredientId,
       quantity: ingredient.amount ?? null,
       unit: ingredient.unit ?? null,
       original_text: ingredient.original ?? null,
       preparation: ingredient.meta && ingredient.meta.length > 0 ? ingredient.meta : null,
-    },
-    { onConflict: "recipe_id,ingredient_id" }
-  );
+    });
+  }
+
+  const { error: linkError } = await supabaseAdmin
+    .from("recipe_ingredients")
+    .upsert(Array.from(linkRowByKey.values()), { onConflict: "recipe_id,ingredient_id" });
 
   if (linkError) {
-    console.error("Failed to link recipe ingredient:", linkError);
+    console.error("Failed to link recipe ingredients:", linkError);
   }
 }

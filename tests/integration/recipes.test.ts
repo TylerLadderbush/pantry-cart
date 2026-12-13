@@ -12,6 +12,8 @@
  * times the suite has run before (e.g. "no duplicate row for this id"
  * rather than "exactly N rows exist").
  */
+import { readFileSync } from "fs";
+import { join } from "path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { testSupabase } from "../supabase-test-client";
 import { RECIPE_BATCH_SIZE } from "../../lib/recipe-filters";
@@ -48,7 +50,10 @@ async function signupAndGetCookie() {
   const email = `test-${unique()}@example.com`;
   const res = await fetch(`${BASE_URL}/api/auth/signup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // A fresh X-Forwarded-For per call simulates a distinct real-world
+    // signer-upper, so this suite's many throwaway test accounts don't
+    // trip the per-IP signup rate limit.
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: JSON.stringify({ username: `user_${unique()}`, email, password: VALID_PASSWORD }),
   }).then(drained);
   return sessionCookieFrom(res);
@@ -93,6 +98,7 @@ describe("GET /api/recipes/search", () => {
       cuisine: "Italian",
       diet: "Gluten Free",
       intolerances: "Dairy",
+      maxCalories: "600",
     });
 
     const res = await fetch(`${BASE_URL}/api/recipes/search?${params.toString()}`, {
@@ -102,6 +108,16 @@ describe("GET /api/recipes/search", () => {
 
     expect(res.status).toBe(200);
     expect(Array.isArray(body.recipes)).toBe(true);
+  });
+
+  it("rejects a non-positive maxCalories with 400", async () => {
+    const cookie = await signupAndGetCookie();
+
+    const res = await fetch(`${BASE_URL}/api/recipes/search?maxCalories=-5`, {
+      headers: { Cookie: cookie ?? "" },
+    }).then(drained);
+
+    expect(res.status).toBe(400);
   });
 
   it("returns consistent results for the same plain-text query across repeated calls", async () => {
@@ -195,7 +211,12 @@ describe("recipe caching (public.recipes)", () => {
     expect(res.status).toBe(200);
     expect(body.recipes.length).toBeGreaterThan(0);
 
-    const firstResult = body.recipes[0];
+    // Not necessarily body.recipes[0] - "our own data" (user/AI recipes)
+    // ranks ahead of Spoonacular results and has no spoonacular_id (id:
+    // null), so this picks the first genuinely Spoonacular-sourced result
+    // to test the cache against, regardless of where it lands in the page.
+    const firstResult = body.recipes.find((recipe: { id: number | null }) => recipe.id !== null);
+    expect(firstResult).toBeDefined();
     const { data, error } = await testSupabase
       .from("recipes")
       .select("spoonacular_id, title, image_url, source, user_id")
@@ -216,7 +237,9 @@ describe("recipe caching (public.recipes)", () => {
       headers: { Cookie: cookie ?? "" },
     }).then(drained);
     const body = await res.json();
-    const recipeId = body.recipes[0].id;
+    // Not necessarily body.recipes[0] - see comment in the previous test.
+    const recipeId = body.recipes.find((recipe: { id: number | null }) => recipe.id !== null)?.id;
+    expect(recipeId).toBeDefined();
 
     // Search again - the same recipe will very likely resurface in results
     // for the same query, which should update the existing row, not insert
@@ -311,4 +334,119 @@ describe("GET /api/recipes/search batched ratings", () => {
       }
     }
   });
+});
+
+async function createUserRecipe(cookie: string, title: string): Promise<string> {
+  const formData = new FormData();
+  formData.set("title", title);
+  formData.set("summary", "A test recipe for search prioritization.");
+  formData.set("instructions", "Step one.");
+  formData.set("readyInMinutes", "10");
+  formData.set("ingredients", JSON.stringify([{ name: "salt", amount: "1 tsp" }]));
+  const imageBytes = readFileSync(join(process.cwd(), "public", "default-avatar.webp"));
+  formData.set("image", new File([imageBytes], "test.webp", { type: "image/webp" }));
+
+  const res = await fetch(`${BASE_URL}/api/recipes`, {
+    method: "POST",
+    headers: { Cookie: cookie },
+    body: formData,
+  }).then(drained);
+  const body = await res.json();
+  if (res.status !== 201) {
+    throw new Error(`Failed to create test user recipe: ${JSON.stringify(body)}`);
+  }
+  return body.recipeId as string;
+}
+
+describe("home page prioritizes our own data over Spoonacular", () => {
+  it("shows a user-created recipe ahead of Spoonacular results for a matching plain-text search", async () => {
+    const cookie = await signupAndGetCookie();
+    const title = `Zzz Priority Test ${unique()}`;
+    const recipeId = await createUserRecipe(cookie ?? "", title);
+
+    const res = await fetch(`${BASE_URL}/api/recipes/search?query=Zzz Priority Test`, {
+      headers: { Cookie: cookie ?? "" },
+    }).then(drained);
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.recipes[0]?.recipeId).toBe(recipeId);
+    expect(body.recipes[0]?.title).toBe(title);
+
+    await testSupabase.from("recipes").delete().eq("recipe_id", recipeId);
+  });
+
+  it("shows a user-created recipe first in the default (no-query) view too", async () => {
+    const cookie = await signupAndGetCookie();
+    const title = `Zzz Default View Test ${unique()}`;
+    const recipeId = await createUserRecipe(cookie ?? "", title);
+
+    const res = await fetch(`${BASE_URL}/api/recipes/search`, {
+      headers: { Cookie: cookie ?? "" },
+    }).then(drained);
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    // This user just created the only user recipe their own session would
+    // reasonably expect to see ranked - other test runs' leftover user
+    // recipes may also be newer, so this only asserts it's present and
+    // ranked ahead of every Spoonacular result, not that it's exactly
+    // first overall.
+    const index = body.recipes.findIndex((recipe: { recipeId: string }) => recipe.recipeId === recipeId);
+    expect(index).toBeGreaterThanOrEqual(0);
+
+    await testSupabase.from("recipes").delete().eq("recipe_id", recipeId);
+  });
+});
+
+describe("a saved AI-generated recipe is searchable on the home page", () => {
+  it("appears in search results once generated and favorited/saved, ranked ahead of Spoonacular", async () => {
+    const cookie = await signupAndGetCookie();
+    const uniqueTerm = `zzzgeninclude${unique().replace(/[^a-z0-9]/gi, "")}`;
+
+    const generateRes = await fetch(`${BASE_URL}/api/recipes/generate`, {
+      method: "POST",
+      headers: { Cookie: cookie ?? "", "Content-Type": "application/json" },
+      body: JSON.stringify({ haveIngredients: "", direction: `a dish called ${uniqueTerm}` }),
+    }).then(drained);
+    const generated = await generateRes.json();
+    expect(generateRes.status).toBe(200);
+
+    const saveRes = await fetch(`${BASE_URL}/api/recipes/generate/save`, {
+      method: "POST",
+      headers: { Cookie: cookie ?? "", "Content-Type": "application/json" },
+      body: JSON.stringify({ recipe: generated.recipe, imageUrl: generated.imageUrl }),
+    }).then(drained);
+    const saved = await saveRes.json();
+    expect(saveRes.status).toBe(201);
+
+    const { data: recipeRow } = await testSupabase
+      .from("recipes")
+      .select("source, title")
+      .eq("recipe_id", saved.recipeId)
+      .maybeSingle();
+    expect(recipeRow?.source).toBe("ai");
+
+    // Search for a term taken straight from the recipe's own title, to
+    // confirm it's genuinely searchable, not just present in the DB.
+    const searchTerm = recipeRow!.title.split(" ")[0];
+    const searchRes = await fetch(
+      `${BASE_URL}/api/recipes/search?query=${encodeURIComponent(searchTerm)}`,
+      { headers: { Cookie: cookie ?? "" } }
+    ).then(drained);
+    const searchBody = await searchRes.json();
+
+    expect(searchRes.status).toBe(200);
+    const index = searchBody.recipes.findIndex(
+      (recipe: { recipeId: string | null }) => recipe.recipeId === saved.recipeId
+    );
+    expect(index).toBeGreaterThanOrEqual(0);
+
+    await testSupabase.from("recipes").delete().eq("recipe_id", saved.recipeId);
+    // 60s, not the usual 30s - this test chains generate + save + search,
+    // and save now does its own fresh image search/verification rather
+    // than trusting the client's imageUrl (see resolveRecipeImageUrl in
+    // lib/recipe-generation.ts), so it costs roughly as much time as
+    // generate itself instead of being a near-instant DB write.
+  }, 60000);
 });

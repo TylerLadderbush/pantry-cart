@@ -14,6 +14,7 @@
  *   delete from public.users where email like 'test-%@example.com';
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import { testSupabase } from "../supabase-test-client";
 
 const BASE_URL = process.env.TEST_BASE_URL ?? "http://localhost:3000";
 const VALID_PASSWORD = "Sup3r$ecurePass!"; // 16 chars, uppercase + special
@@ -43,10 +44,14 @@ function drained(res: Response): Response {
   return res;
 }
 
+// A fresh X-Forwarded-For per call simulates a distinct real-world caller,
+// so this suite's many throwaway signups/logins don't trip the per-IP
+// rate limits on these endpoints (every test here runs from the same real
+// local IP otherwise).
 async function signup(body: unknown) {
   return fetch(`${BASE_URL}/api/auth/signup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: typeof body === "string" ? body : JSON.stringify(body),
   }).then(drained);
 }
@@ -54,7 +59,7 @@ async function signup(body: unknown) {
 async function login(body: unknown) {
   return fetch(`${BASE_URL}/api/auth/login`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: typeof body === "string" ? body : JSON.stringify(body),
   }).then(drained);
 }
@@ -317,5 +322,59 @@ describe("session persistence and logout", () => {
   it("logout without an existing session is idempotent, not an error", async () => {
     const res = await logout();
     expect(res.status).toBe(200);
+  });
+});
+
+describe("per-IP rate limiting on signup and login", () => {
+  it("rejects a signup once the per-IP limit is reached", async () => {
+    const ip = `test-ip-${unique()}`;
+    // Directly seed 5 prior signup attempts for this fake IP, bypassing
+    // the real flow entirely (same approach as the generation-limit test
+    // in recipe-generation.test.ts) - this is testing the rate-limit
+    // boundary itself, not signup.
+    const rows = Array.from({ length: 5 }, () => ({ kind: "signup", identifier: ip }));
+    const { error: seedError } = await testSupabase.from("rate_limit_attempts").insert(rows);
+    expect(seedError).toBeNull();
+
+    const res = await fetch(`${BASE_URL}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": ip },
+      body: JSON.stringify({
+        username: `user_${unique()}`,
+        email: `test-${unique()}@example.com`,
+        password: VALID_PASSWORD,
+      }),
+    }).then(drained);
+
+    expect(res.status).toBe(429);
+  });
+
+  it("rejects a login once the per-IP limit is reached", async () => {
+    const ip = `test-ip-${unique()}`;
+    const rows = Array.from({ length: 10 }, () => ({ kind: "login", identifier: ip }));
+    const { error: seedError } = await testSupabase.from("rate_limit_attempts").insert(rows);
+    expect(seedError).toBeNull();
+
+    const res = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": ip },
+      body: JSON.stringify({ email: "nonexistent@example.com", password: "whatever" }),
+    }).then(drained);
+
+    expect(res.status).toBe(429);
+  });
+});
+
+describe("signup duplicate-email response", () => {
+  it("does not reveal that the email is already registered", async () => {
+    const email = `test-${unique()}@example.com`;
+    await signup({ username: `user_${unique()}`, email, password: VALID_PASSWORD });
+
+    const second = await signup({ username: `user_${unique()}`, email, password: VALID_PASSWORD });
+    const body = await second.json();
+
+    expect(second.status).toBe(409);
+    expect(body.errors).toHaveProperty("email");
+    expect(body.errors.email[0]).not.toMatch(/already taken|already registered|already exists/i);
   });
 });

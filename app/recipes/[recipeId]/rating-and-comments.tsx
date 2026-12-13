@@ -106,9 +106,56 @@ export default function RatingAndComments({
     }
   }
 
+  async function reportComment(commentId: string) {
+    const reason = window.prompt("Why are you reporting this comment?");
+    if (!reason || !reason.trim()) return;
+
+    setError(null);
+    const res = await fetch(`/api/recipes/${recipeId}/comments/${commentId}/report`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    }).catch(() => null);
+    const body = await res?.json().catch(() => null);
+
+    if (!res || !res.ok) {
+      setError(body?.message ?? "Could not submit the report.");
+      return;
+    }
+    window.alert("Report submitted. Thanks for letting us know.");
+  }
+
+  async function reportRecipe() {
+    const reason = window.prompt("Why are you reporting this recipe?");
+    if (!reason || !reason.trim()) return;
+
+    setError(null);
+    const res = await fetch(`/api/recipes/${recipeId}/report`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    }).catch(() => null);
+    const body = await res?.json().catch(() => null);
+
+    if (!res || !res.ok) {
+      setError(body?.message ?? "Could not submit the report.");
+      return;
+    }
+    window.alert("Report submitted. Thanks for letting us know.");
+  }
+
   return (
     <section className="rounded-lg border bg-white p-4">
-      <h2 className="mb-2 text-lg font-semibold">Rating & Comments</h2>
+      <div className="mb-2 flex items-center justify-between">
+        <h2 className="text-lg font-semibold">Rating & Comments</h2>
+        <button
+          type="button"
+          onClick={reportRecipe}
+          className="text-xs text-gray-500 hover:underline"
+        >
+          Report this recipe
+        </button>
+      </div>
 
       <div className="mb-4">
         <div className="flex items-center gap-2">
@@ -174,13 +221,21 @@ export default function RatingAndComments({
             <div className="flex-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="font-medium text-gray-900">{comment.displayName}</p>
-                {comment.userId === currentUserId && (
+                {comment.userId === currentUserId ? (
                   <button
                     type="button"
                     onClick={() => removeComment(comment.commentId)}
                     className="text-xs text-red-600 hover:underline"
                   >
                     Delete
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => reportComment(comment.commentId)}
+                    className="text-xs text-gray-500 hover:underline"
+                  >
+                    Report
                   </button>
                 )}
               </div>

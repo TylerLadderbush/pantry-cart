@@ -39,7 +39,10 @@ async function signupAndGetUser(): Promise<{
   const username = `user_${unique()}`;
   const res = await fetch(`${BASE_URL}/api/auth/signup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // A fresh X-Forwarded-For per call simulates a distinct real-world
+    // signer-upper, so this suite's many throwaway test accounts don't
+    // trip the per-IP signup rate limit.
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: JSON.stringify({ username, email, password: VALID_PASSWORD }),
   }).then(drained);
   const body = await res.json();
@@ -171,6 +174,26 @@ describe("POST /api/recipes/[recipeId]/comments", () => {
     expect(res.status).toBe(200);
     expect(html).toContain(commentBody);
     expect(html).toContain(displayName);
+  });
+
+  it("rejects posting once the per-user rate limit is reached", async () => {
+    const { cookie, userId } = await signupAndGetUser();
+    const recipeId = await getRealRecipeId(cookie);
+
+    // Directly seed 200 prior comment attempts for this user, bypassing
+    // the real flow entirely - same approach as recipe-generation.test.ts's
+    // own rate-limit boundary test.
+    const rows = Array.from({ length: 200 }, () => ({ kind: "comment", identifier: userId }));
+    const { error: seedError } = await testSupabase.from("rate_limit_attempts").insert(rows);
+    expect(seedError).toBeNull();
+
+    const res = await fetch(`${BASE_URL}/api/recipes/${recipeId}/comments`, {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "one too many" }),
+    }).then(drained);
+
+    expect(res.status).toBe(429);
   });
 });
 

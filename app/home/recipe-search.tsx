@@ -6,7 +6,7 @@ import { CUISINES, DIETS, INTOLERANCES, RECIPE_BATCH_SIZE } from "@/lib/recipe-f
 import { aggregateStars } from "@/lib/stars";
 
 type Recipe = {
-  id: number;
+  id: number | null;
   recipeId: string | null;
   title: string;
   image: string | null;
@@ -34,6 +34,7 @@ export default function RecipeSearch({
   const [query, setQuery] = useState("");
   const [cuisine, setCuisine] = useState("");
   const [diet, setDiet] = useState("");
+  const [maxCalories, setMaxCalories] = useState("");
   const [selectedIntolerances, setSelectedIntolerances] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -50,6 +51,7 @@ export default function RecipeSearch({
     if (query) params.set("query", query);
     if (cuisine) params.set("cuisine", cuisine);
     if (diet) params.set("diet", diet);
+    if (maxCalories) params.set("maxCalories", maxCalories);
     if (selectedIntolerances.length > 0) {
       params.set("intolerances", selectedIntolerances.join(","));
     }
@@ -135,13 +137,17 @@ export default function RecipeSearch({
       return;
     }
 
-    // Dedupe by id: once a plain-text query's first page is cache-served
-    // (see the comment on the cache-check in lib/recipes.ts), it can
-    // occasionally share a recipe with a later live Spoonacular batch.
-    // Filtering those out here avoids a duplicate card / React key clash.
+    // Dedupe by recipeId (always unique, unlike id - which is Spoonacular's
+    // own numeric id and null for a user-created recipe): once a
+    // plain-text query's first page is cache-served (see the comment on
+    // the cache-check in lib/recipes.ts), it can occasionally share a
+    // recipe with a later live Spoonacular batch. Filtering those out here
+    // avoids a duplicate card / React key clash.
     setRecipes((current) => {
-      const seen = new Set(current.map((recipe) => recipe.id));
-      const deduped = body.recipes.filter((recipe: Recipe) => !seen.has(recipe.id));
+      const seen = new Set(current.map((recipe) => recipe.recipeId ?? recipe.id));
+      const deduped = body.recipes.filter(
+        (recipe: Recipe) => !seen.has(recipe.recipeId ?? recipe.id)
+      );
       return [...current, ...deduped];
     });
     setRatings((current) => ({ ...current, ...(body.ratings ?? {}) }));
@@ -231,6 +237,21 @@ export default function RecipeSearch({
               ))}
             </select>
           </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="maxCalories" className="text-sm font-medium text-gray-700">
+              Max calories (optional)
+            </label>
+            <input
+              id="maxCalories"
+              type="number"
+              min="1"
+              value={maxCalories}
+              onChange={(event) => setMaxCalories(event.target.value)}
+              placeholder="e.g. 500"
+              className="rounded border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-green-700"
+            />
+          </div>
         </div>
 
         <div className="flex flex-col gap-2">
@@ -270,7 +291,7 @@ export default function RecipeSearch({
           const rating = recipe.recipeId ? ratings[recipe.recipeId] : undefined;
           return (
             <div
-              key={recipe.id}
+              key={recipe.recipeId ?? recipe.id}
               className="relative overflow-hidden rounded-lg border bg-white"
             >
               {/* Sibling of the Link below, not nested inside it - a

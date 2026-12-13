@@ -65,7 +65,7 @@ export async function createSession(userId: string) {
 // NOT persist across requests/navigations - each new request re-verifies
 // from scratch, which is what we want for a security-sensitive check like
 // this (e.g. a revoked session must be rejected on the very next request).
-export const verifySession = cache(async (): Promise<{ userId: string } | null> => {
+export const verifySession = cache(async (): Promise<{ userId: string; sessionId: string } | null> => {
   const cookieStore = await cookies();
   const cookieValue = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const payload = await decrypt(cookieValue);
@@ -92,7 +92,7 @@ export const verifySession = cache(async (): Promise<{ userId: string } | null> 
     return null;
   }
 
-  return { userId: sessionRow.user_id };
+  return { userId: sessionRow.user_id, sessionId: payload.sessionId };
 });
 
 export async function deleteSession() {

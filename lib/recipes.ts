@@ -21,17 +21,23 @@ export type RecipeSearchParams = {
   cuisine?: string;
   diet?: string;
   intolerances?: string;
+  maxCalories?: number;
   number?: number;
   offset?: number;
 };
 
 export type RecipeSummary = {
-  id: number;
+  // Spoonacular's own numeric id - null for a user-created recipe, which
+  // has no such thing. Display/dedup code should key off recipeId instead
+  // (always unique regardless of source), not this.
+  id: number | null;
   // Our own internal recipes.recipe_id - what favorites/ratings/comments
   // actually reference, as opposed to `id` (spoonacular_id), which only
   // identifies the recipe to Spoonacular. Null on the rare occasion the
   // upsert that would have assigned it failed (see cacheRecipes) - callers
-  // should treat a null recipeId as "can't be favorited yet".
+  // should treat a null recipeId as "can't be favorited yet". Always set
+  // for a user-created recipe - there's no equivalent lazy-caching step
+  // that could fail to assign one.
   recipeId: string | null;
   title: string;
   image: string | null;
@@ -46,24 +52,104 @@ type SpoonacularResult = {
 export async function searchRecipes(params: RecipeSearchParams): Promise<RecipeSummary[]> {
   const requestedNumber = params.number ?? 20;
   const offset = params.offset ?? 0;
-  const hasFilters = Boolean(params.cuisine || params.diet || params.intolerances);
 
-  // Only trust our own cache for the first batch (offset 0) of a plain-text
-  // search with no filters. Two reasons: Spoonacular's basic search response
-  // (what fetchFromSpoonacular stores) doesn't include cuisine/diet/
-  // intolerance data per recipe, so we can't verify a cached recipe still
-  // satisfies a filtered search; and our cache has no stable, Spoonacular-
-  // matching sort order to make "page 2 of cached results" meaningful, so
-  // every infinite-scroll batch past the first always goes straight to
-  // Spoonacular (still caching whatever comes back for future reuse).
+  // Our own data (user-created and AI-generated recipes alike) ranks ahead
+  // of Spoonacular's, for every search (not just the empty/default view) -
+  // "our data first." They're treated as a single virtual list placed
+  // before Spoonacular's results, so a given page can be all our own data,
+  // all Spoonacular, or a mix spanning the boundary between them,
+  // depending on how many of our own recipes match and where this page's
+  // offset falls. An AI-generated recipe only ever exists here at all once
+  // someone has favorited it (that's the only path that creates one - see
+  // lib/ai-recipes.ts), but once it does, it's searchable the same as any
+  // other recipe of ours.
+  const ownRecipes = await getMatchingOwnRecipes(params);
+
+  if (offset < ownRecipes.length) {
+    const ownSlice = ownRecipes.slice(offset, offset + requestedNumber);
+    const remaining = requestedNumber - ownSlice.length;
+    if (remaining <= 0) {
+      return ownSlice;
+    }
+    const spoonacularResults = await searchSpoonacularWithCache(params, remaining, 0);
+    return [...ownSlice, ...spoonacularResults];
+  }
+
+  const spoonacularOffset = offset - ownRecipes.length;
+  return await searchSpoonacularWithCache(params, requestedNumber, spoonacularOffset);
+}
+
+async function getMatchingOwnRecipes(params: RecipeSearchParams): Promise<RecipeSummary[]> {
+  // No stored data to verify one of our own recipes against an intolerance
+  // filter (no such column exists for either source) - same reasoning as
+  // the Spoonacular cache not being trusted for a filtered search: never
+  // show one here rather than risk a false "safe" match on an allergy
+  // filter.
+  if (params.intolerances) {
+    return [];
+  }
+
+  let query = supabaseAdmin
+    .from("recipes")
+    .select("recipe_id, title, image_url")
+    .in("source", ["user", "ai"])
+    .is("hidden_at", null)
+    .order("created_at", { ascending: false });
+
+  if (params.query) {
+    query = query.ilike("title", `%${params.query}%`);
+  }
+  if (params.cuisine) {
+    query = query.contains("cuisines", [params.cuisine]);
+  }
+  if (params.diet) {
+    query = query.contains("diets", [params.diet]);
+  }
+  if (params.maxCalories) {
+    // Unlike intolerances, every one of our own recipes already has a real
+    // (if sometimes null) calories value stored - a null-calorie row just
+    // never matches a `lte` comparison, which is the right call: better to
+    // leave a recipe out than show one as satisfying a calorie limit we
+    // don't actually know it meets.
+    query = query.lte("calories", params.maxCalories);
+  }
+
+  const { data, error } = await query;
+  if (error || !data) {
+    return [];
+  }
+
+  return data.map((row) => ({
+    id: null,
+    recipeId: row.recipe_id as string,
+    title: row.title,
+    image: row.image_url,
+  }));
+}
+
+// Only trust our own cache for the first batch (offset 0) of a plain-text
+// search with no filters. Two reasons: Spoonacular's basic search response
+// (what fetchFromSpoonacular stores) doesn't include cuisine/diet/
+// intolerance data per recipe, so we can't verify a cached recipe still
+// satisfies a filtered search; and our cache has no stable, Spoonacular-
+// matching sort order to make "page 2 of cached results" meaningful, so
+// every infinite-scroll batch past the first always goes straight to
+// Spoonacular (still caching whatever comes back for future reuse).
+async function searchSpoonacularWithCache(
+  params: RecipeSearchParams,
+  number: number,
+  offset: number
+): Promise<RecipeSummary[]> {
+  const hasFilters = Boolean(params.cuisine || params.diet || params.intolerances || params.maxCalories);
+
   if (params.query && !hasFilters && offset === 0) {
-    const cached = await getCachedRecipesByTitle(params.query, requestedNumber);
-    if (cached.length >= requestedNumber) {
+    const cached = await getCachedRecipesByTitle(params.query, number);
+    if (cached.length >= number) {
       return cached;
     }
   }
 
-  const results = await fetchFromSpoonacular(params, requestedNumber, offset);
+  const results = await fetchFromSpoonacular(params, number, offset);
   return await cacheRecipes(results);
 }
 
@@ -72,6 +158,7 @@ async function getCachedRecipesByTitle(query: string, limit: number): Promise<Re
     .from("recipes")
     .select("recipe_id, spoonacular_id, title, image_url")
     .eq("source", "spoonacular")
+    .is("hidden_at", null)
     .ilike("title", `%${query}%`)
     .limit(limit);
 
@@ -100,6 +187,7 @@ async function fetchFromSpoonacular(
   if (params.cuisine) url.searchParams.set("cuisine", params.cuisine);
   if (params.diet) url.searchParams.set("diet", params.diet);
   if (params.intolerances) url.searchParams.set("intolerances", params.intolerances);
+  if (params.maxCalories) url.searchParams.set("maxCalories", String(params.maxCalories));
 
   const res = await fetch(url.toString(), {
     next: { revalidate: CACHE_SECONDS },

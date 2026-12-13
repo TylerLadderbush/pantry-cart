@@ -4,7 +4,7 @@ import { hasOptimisticSession } from "@/lib/auth/optimistic-session";
 // Add new routes here as they're built. A route also protects its own
 // nested paths (e.g. "/recipes" covers "/recipes/abc-123"), not just an
 // exact match.
-const protectedRoutes = ["/home", "/account", "/recipes"];
+const protectedRoutes = ["/home", "/account", "/recipes", "/admin"];
 const publicRoutes = ["/login", "/signup", "/"];
 
 function matchesRoute(path: string, routes: string[]) {
@@ -30,5 +30,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/login", "/signup", "/home", "/account", "/recipes/:path*"],
+  matcher: ["/", "/login", "/signup", "/home", "/account", "/recipes/:path*", "/admin"],
 };

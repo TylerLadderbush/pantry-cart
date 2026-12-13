@@ -35,7 +35,11 @@ function drained(res: Response): Response {
 async function signup(body: unknown) {
   return fetch(`${BASE_URL}/api/auth/signup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // A fresh X-Forwarded-For per call simulates a distinct real-world
+    // signer-upper, so the suite's many throwaway test accounts don't trip
+    // the per-IP signup rate limit (every test here runs from the same
+    // real local IP otherwise).
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": unique() },
     body: JSON.stringify(body),
   }).then(drained);
 }

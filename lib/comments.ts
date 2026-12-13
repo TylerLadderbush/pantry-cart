@@ -24,6 +24,7 @@ export async function getComments(recipeId: string): Promise<RecipeComment[]> {
     .from("recipe_comments")
     .select("comment_id, user_id, body, created_at, users(display_name, avatar_url)")
     .eq("recipe_id", recipeId)
+    .is("hidden_at", null)
     .order("created_at", { ascending: false });
 
   if (error || !data) {
