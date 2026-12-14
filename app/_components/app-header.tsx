@@ -28,19 +28,19 @@ export default async function AppHeader() {
             href="/recipes/new"
             className="text-sm font-semibold text-gray-700 hover:text-green-700"
           >
-            Create Recipe
+            Recipe Creator
           </Link>
           <Link
             href="/recipes/generate"
             className="text-sm font-semibold text-gray-700 hover:text-green-700"
           >
-            Generate Recipe
+            Recipe Generator
           </Link>
           <Link
             href="/recipes/shopping-list"
             className="text-sm font-semibold text-gray-700 hover:text-green-700"
           >
-            Shopping List
+            Pantry Generator
           </Link>
           {admin && (
             <Link

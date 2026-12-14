@@ -76,11 +76,17 @@ describe("POST /api/recipes/generate", () => {
     expect(res.status).toBe(401);
   });
 
-  it("rejects a request with both fields empty, before making any API call", async () => {
+  // Both fields empty is a valid request, not a validation error - it's
+  // exactly what the "Generate a Recipe" discovery page sends when cuisine
+  // is left on "Any" and no calorie target is given (a fully random
+  // recipe). generateRecipe already has a fallback for this case.
+  it("generates a fully random recipe when both fields are empty", async () => {
     const { cookie } = await signupAndGetUser();
-    const { res } = await generateRecipe(cookie, { haveIngredients: "", direction: "" });
-    expect(res.status).toBe(400);
-  });
+    const { res, body } = await generateRecipe(cookie, { haveIngredients: "", direction: "" });
+    expect(res.status).toBe(200);
+    expect(typeof body.recipe.title).toBe("string");
+    expect(body.recipe.title.length).toBeGreaterThan(0);
+  }, 30000);
 
   it("rejects input over the max length, before making any API call", async () => {
     const { cookie } = await signupAndGetUser();

@@ -1,33 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
 import RecipeView, { type RecipeViewData } from "@/app/_components/recipe-view";
+import RecipeGeneratingLoader from "@/app/_components/recipe-generating-loader";
+import { useRecipePreview, type GeneratedRecipe } from "@/app/_components/use-recipe-preview";
 import { MAX_GENERATION_INPUT_LENGTH } from "@/lib/recipe-generation-limits";
-
-type GeneratedIngredient = {
-  name: string;
-  amount: string;
-  onHand: boolean;
-};
-
-type GeneratedRecipe = {
-  title: string;
-  searchTerm: string;
-  dishCategory: string;
-  tags: string[];
-  summary: string;
-  instructions: string[];
-  readyInMinutes: number;
-  servings: number | null;
-  preparationMinutes: number | null;
-  cookingMinutes: number | null;
-  calories: number | null;
-  proteinGrams: number | null;
-  fatGrams: number | null;
-  carbsGrams: number | null;
-  ingredients: GeneratedIngredient[];
-};
 
 function toViewData(recipe: GeneratedRecipe, imageUrl: string): RecipeViewData {
   return {
@@ -62,132 +39,39 @@ function toViewData(recipe: GeneratedRecipe, imageUrl: string): RecipeViewData {
   };
 }
 
-export default function RecipeGeneratorForm({
-  heading,
-  requireIngredients,
-}: {
-  heading: string;
-  // The plain generator accepts either box filled in; the dedicated
-  // shopping-list page (same underlying generate/save flow, different
-  // front-end validation) requires ingredients specifically, since listing
-  // what you have is the whole point of that page.
-  requireIngredients: boolean;
-}) {
-  const router = useRouter();
+// The shopping-list page: the user lists what they already have (and
+// optionally a direction for the dish), and the whole point of the result
+// is the list of what they still need to buy - see RecipeView's
+// shoppingListFirst prop, which puts that list ahead of the recipe itself.
+export default function RecipeGeneratorForm({ heading }: { heading: string }) {
+  const { pending, saving, error, setError, preview, generate, save } = useRecipePreview();
   const [haveIngredients, setHaveIngredients] = useState("");
   const [direction, setDirection] = useState("");
   const [maxCalories, setMaxCalories] = useState("");
-  const [pending, setPending] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ recipe: GeneratedRecipe; imageUrl: string } | null>(
-    null
-  );
-  const hasUnsavedPreview = useRef(false);
-  useEffect(() => {
-    hasUnsavedPreview.current = preview !== null;
-  }, [preview]);
-
-  // Covers closing the tab, typing a new URL, refreshing, and back/forward -
-  // real browser-level navigation.
-  useEffect(() => {
-    function handleBeforeUnload(event: BeforeUnloadEvent) {
-      if (hasUnsavedPreview.current) {
-        event.preventDefault();
-      }
-    }
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, []);
-
-  // Separately covers clicking an in-app link (e.g. the header's Home/
-  // Account links) - client-side route changes don't fire beforeunload,
-  // and Next.js App Router has no built-in "confirm before navigating"
-  // hook, so this intercepts the click itself. A capture-phase listener on
-  // document runs before Next's own Link click handler (which is attached
-  // during the bubble phase), so calling preventDefault/stopPropagation
-  // here reliably blocks the navigation before Next ever sees the click.
-  // Regenerating/saving are unaffected since those are button clicks, not
-  // anchor clicks.
-  useEffect(() => {
-    function handleLinkClick(event: MouseEvent) {
-      if (!hasUnsavedPreview.current) return;
-
-      const anchor = (event.target as HTMLElement)?.closest("a");
-      if (!anchor || anchor.pathname === window.location.pathname) return;
-
-      const confirmed = window.confirm(
-        "You'll lose this generated recipe if you leave without saving it. Leave anyway?"
-      );
-      if (!confirmed) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    }
-
-    document.addEventListener("click", handleLinkClick, true);
-    return () => document.removeEventListener("click", handleLinkClick, true);
-  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
 
-    if (requireIngredients && !haveIngredients.trim()) {
+    if (!haveIngredients.trim()) {
       setError("Enter at least one ingredient you have.");
       return;
     }
-    if (!requireIngredients && !haveIngredients.trim() && !direction.trim()) {
-      setError("Enter at least one of: ingredients you have, or a direction for the dish.");
-      return;
-    }
 
-    setPending(true);
-    const res = await fetch("/api/recipes/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        haveIngredients: haveIngredients.trim(),
-        direction: direction.trim(),
-        maxCalories: maxCalories.trim() || null,
-      }),
-    }).catch(() => null);
-    const body = await res?.json().catch(() => null);
-    setPending(false);
-
-    if (!res || !res.ok) {
-      setError(body?.message ?? "Something went wrong. Please try again.");
-      return;
-    }
-
-    setPreview({ recipe: body.recipe, imageUrl: body.imageUrl });
-  }
-
-  async function handleSave() {
-    if (!preview) return;
-    setSaving(true);
-    setError(null);
-
-    const res = await fetch("/api/recipes/generate/save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ recipe: preview.recipe, imageUrl: preview.imageUrl }),
-    }).catch(() => null);
-    const body = await res?.json().catch(() => null);
-    setSaving(false);
-
-    if (!res || !res.ok) {
-      setError(body?.message ?? "Could not save this recipe. Please try again.");
-      return;
-    }
-
-    hasUnsavedPreview.current = false;
-    router.push(`/recipes/${body.recipeId}`);
+    await generate({
+      haveIngredients: haveIngredients.trim(),
+      direction: direction.trim(),
+      maxCalories: maxCalories.trim() || null,
+    });
   }
 
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-3xl font-bold">{heading}</h1>
+      <p className="text-sm text-gray-600">
+        Tell us what you already have and we&apos;ll build a recipe around it, plus a short list
+        of anything else you&apos;ll need to pick up.
+      </p>
 
       <form
         onSubmit={handleSubmit}
@@ -195,7 +79,7 @@ export default function RecipeGeneratorForm({
       >
         <div className="flex flex-col gap-1">
           <label htmlFor="haveIngredients" className="text-sm font-medium text-gray-700">
-            Ingredients you have{requireIngredients ? "" : " (optional)"}
+            Ingredients you have
           </label>
           <input
             id="haveIngredients"
@@ -250,21 +134,14 @@ export default function RecipeGeneratorForm({
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 
-      {pending && (
-        <div className="flex items-center justify-center rounded-lg border bg-white p-10">
-          <div
-            className="h-8 w-8 animate-spin rounded-full border-2 border-gray-300 border-t-green-700"
-            aria-label="Generating recipe"
-          />
-        </div>
-      )}
+      {pending && <RecipeGeneratingLoader />}
 
       {preview && !pending && (
         <div className="flex flex-col gap-6">
-          <RecipeView recipe={toViewData(preview.recipe, preview.imageUrl)} />
+          <RecipeView recipe={toViewData(preview.recipe, preview.imageUrl)} shoppingListFirst />
           <button
             type="button"
-            onClick={handleSave}
+            onClick={save}
             disabled={saving}
             className="self-start rounded-lg bg-green-700 px-6 py-2.5 font-semibold text-white hover:bg-green-800 disabled:opacity-50"
           >

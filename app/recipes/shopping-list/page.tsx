@@ -14,7 +14,7 @@ export default async function ShoppingListPage() {
       <AppHeader />
 
       <article className="mx-auto max-w-7xl px-8 py-10">
-        <RecipeGeneratorForm heading="Generate a Shopping List" requireIngredients={true} />
+        <RecipeGeneratorForm heading="Generate a Shopping List" />
       </article>
     </main>
   );

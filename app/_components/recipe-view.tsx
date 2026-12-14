@@ -66,7 +66,17 @@ function formatGrams(value: number | null): string {
   return `${Math.round(value)}g`;
 }
 
-export default function RecipeView({ recipe }: { recipe: RecipeViewData }) {
+export default function RecipeView({
+  recipe,
+  shoppingListFirst = false,
+}: {
+  recipe: RecipeViewData;
+  // The dedicated shopping-list page's whole point is the list of what to
+  // buy, not the dish itself - set this to move that section up top (ahead
+  // of the description/full ingredient list) instead of its normal spot
+  // just before the instructions.
+  shoppingListFirst?: boolean;
+}) {
   // The shopping list is every ingredient the AI generator tagged as not
   // already on hand - never shown for a Spoonacular/user recipe, which has
   // no onHand concept at all (every ingredient there has onHand: null) -
@@ -74,6 +84,23 @@ export default function RecipeView({ recipe }: { recipe: RecipeViewData }) {
   // follow the prompt's instruction to always tag those on hand itself.
   const shoppingListItems = recipe.ingredients.filter(
     (ingredient) => ingredient.onHand === false && !isPantryStaple(ingredient.name)
+  );
+
+  const shoppingListSection = shoppingListItems.length > 0 && (
+    <section className="mb-6 rounded-lg border bg-white p-4">
+      <h2 className="mb-2 text-lg font-semibold">Shopping List</h2>
+      <p className="mb-2 text-sm text-gray-500">
+        Ingredients you&apos;ll need to pick up for this recipe.
+      </p>
+      <ul className="list-disc space-y-1 pl-5 text-sm text-gray-700">
+        {shoppingListItems.map((ingredient) => (
+          <li key={ingredient.ingredientId}>
+            {ingredient.originalText ??
+              [ingredient.quantity, ingredient.unit, ingredient.name].filter(Boolean).join(" ")}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 
   return (
@@ -134,6 +161,8 @@ export default function RecipeView({ recipe }: { recipe: RecipeViewData }) {
         </div>
       </div>
 
+      {shoppingListFirst && shoppingListSection}
+
       {recipe.summary && (
         <section className="mb-6 rounded-lg border bg-white p-4">
           <h2 className="mb-2 text-lg font-semibold">Description</h2>
@@ -164,24 +193,7 @@ export default function RecipeView({ recipe }: { recipe: RecipeViewData }) {
         </section>
       )}
 
-      {shoppingListItems.length > 0 && (
-        <section className="mb-6 rounded-lg border bg-white p-4">
-          <h2 className="mb-2 text-lg font-semibold">Shopping List</h2>
-          <p className="mb-2 text-sm text-gray-500">
-            Ingredients you&apos;ll need to pick up for this recipe.
-          </p>
-          <ul className="list-disc space-y-1 pl-5 text-sm text-gray-700">
-            {shoppingListItems.map((ingredient) => (
-              <li key={ingredient.ingredientId}>
-                {ingredient.originalText ??
-                  [ingredient.quantity, ingredient.unit, ingredient.name]
-                    .filter(Boolean)
-                    .join(" ")}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {!shoppingListFirst && shoppingListSection}
 
       <section className="mb-6 rounded-lg border bg-white p-4">
         <h2 className="mb-2 text-lg font-semibold">Instructions</h2>

@@ -4,13 +4,16 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { CurrentUser } from "@/lib/auth/dal";
 import type { FavoriteRecipe } from "@/lib/favorites";
+import type { MyRecipe } from "@/lib/user-recipes";
 import ProfileSection from "@/app/account/profile-section";
 import PasswordSection from "@/app/account/password-section";
 import AvatarSection from "@/app/account/avatar-section";
 import FavoritesSection from "@/app/account/favorites-section";
+import MyRecipesSection from "@/app/account/my-recipes-section";
 
 const TABS = [
   { id: "favorites", label: "Favorite Recipes" },
+  { id: "myRecipes", label: "My Recipes" },
   { id: "profile", label: "Profile" },
   { id: "security", label: "Security" },
 ] as const;
@@ -20,9 +23,11 @@ type TabId = (typeof TABS)[number]["id"];
 export default function AccountTabs({
   user,
   favorites,
+  myRecipes,
 }: {
   user: CurrentUser;
   favorites: FavoriteRecipe[];
+  myRecipes: MyRecipe[];
 }) {
   // Defaults to favorites rather than the first tab - that's the content
   // people land on this page to see most often.
@@ -89,6 +94,12 @@ export default function AccountTabs({
         {activeTab === "favorites" && (
           <section>
             <FavoritesSection initialFavorites={favorites} />
+          </section>
+        )}
+
+        {activeTab === "myRecipes" && (
+          <section>
+            <MyRecipesSection initialRecipes={myRecipes} />
           </section>
         )}
       </div>

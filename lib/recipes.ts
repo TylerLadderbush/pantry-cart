@@ -91,10 +91,9 @@ async function getMatchingOwnRecipes(params: RecipeSearchParams): Promise<Recipe
 
   let query = supabaseAdmin
     .from("recipes")
-    .select("recipe_id, title, image_url")
+    .select("recipe_id, title, image_url, created_at")
     .in("source", ["user", "ai"])
-    .is("hidden_at", null)
-    .order("created_at", { ascending: false });
+    .is("hidden_at", null);
 
   if (params.query) {
     query = query.ilike("title", `%${params.query}%`);
@@ -119,12 +118,70 @@ async function getMatchingOwnRecipes(params: RecipeSearchParams): Promise<Recipe
     return [];
   }
 
-  return data.map((row) => ({
+  const ratingByRecipeId = await getLocalRatingAverages(data.map((row) => row.recipe_id as string));
+
+  // Most popular (by our own users' ratings, never Spoonacular's score -
+  // these rows don't have one anyway) first. Still never crosses into
+  // Spoonacular's results, which getMatchingOwnRecipes's caller always
+  // places after this entire list regardless of rating - "our data first"
+  // is a hard partition, this only changes the order within it. Recipes
+  // with no local ratings yet sort after every rated one (average 0, which
+  // is strictly below a real 1-5 average), tie-broken by rating count (more
+  // reviews first) and then by recency - the original default order -
+  // among recipes rated identically or not at all.
+  const sorted = [...data].sort((a, b) => {
+    const ratingA = ratingByRecipeId.get(a.recipe_id as string) ?? { average: 0, count: 0 };
+    const ratingB = ratingByRecipeId.get(b.recipe_id as string) ?? { average: 0, count: 0 };
+    if (ratingB.average !== ratingA.average) return ratingB.average - ratingA.average;
+    if (ratingB.count !== ratingA.count) return ratingB.count - ratingA.count;
+    return (
+      new Date(b.created_at as string).getTime() - new Date(a.created_at as string).getTime()
+    );
+  });
+
+  return sorted.map((row) => ({
     id: null,
     recipeId: row.recipe_id as string,
     title: row.title,
     image: row.image_url,
   }));
+}
+
+// Local-only average rating per recipe (never falls back to
+// spoonacular_score, unlike lib/ratings.ts's summarizeRatings) - these are
+// always our own user/ai recipes, which never have a spoonacular_score to
+// begin with, and the whole point of this sort is ranking by our own
+// users' opinions specifically.
+async function getLocalRatingAverages(
+  recipeIds: string[]
+): Promise<Map<string, { average: number; count: number }>> {
+  const result = new Map<string, { average: number; count: number }>();
+  if (recipeIds.length === 0) {
+    return result;
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from("recipe_ratings")
+    .select("recipe_id, rating")
+    .in("recipe_id", recipeIds);
+  if (error || !data) {
+    return result;
+  }
+
+  const totals = new Map<string, { sum: number; count: number }>();
+  for (const row of data) {
+    const recipeId = row.recipe_id as string;
+    const entry = totals.get(recipeId) ?? { sum: 0, count: 0 };
+    entry.sum += row.rating as number;
+    entry.count += 1;
+    totals.set(recipeId, entry);
+  }
+
+  for (const [recipeId, { sum, count }] of totals) {
+    result.set(recipeId, { average: Math.round((sum / count) * 10) / 10, count });
+  }
+
+  return result;
 }
 
 // Only trust our own cache for the first batch (offset 0) of a plain-text

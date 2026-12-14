@@ -2,6 +2,42 @@ import "server-only";
 
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
+export type MyRecipe = {
+  recipeId: string;
+  title: string;
+  image: string | null;
+  // Distinguishes a saved AI generation from a manually created recipe -
+  // same flag/meaning as FavoriteRecipe.isAiGenerated in lib/favorites.ts.
+  isAiGenerated: boolean;
+};
+
+// Every recipe this user authored - either created by hand (/recipes/new)
+// or generated and then saved (the only way an 'ai'-sourced row is ever
+// created - see the AI Recipe Generator design notes in REQUIREMENTS.md).
+// Never a Spoonacular recipe, which has no user_id at all. Hidden ones
+// (an admin's moderation action) are left out, same as every other
+// recipe-listing query in the app.
+export async function listMyRecipes(userId: string): Promise<MyRecipe[]> {
+  const { data, error } = await supabaseAdmin
+    .from("recipes")
+    .select("recipe_id, title, image_url, source")
+    .eq("user_id", userId)
+    .in("source", ["user", "ai"])
+    .is("hidden_at", null)
+    .order("created_at", { ascending: false });
+
+  if (error || !data) {
+    return [];
+  }
+
+  return data.map((row) => ({
+    recipeId: row.recipe_id as string,
+    title: row.title,
+    image: row.image_url,
+    isAiGenerated: row.source === "ai",
+  }));
+}
+
 export type IngredientInput = {
   name: string;
   // Free-text amount/description (e.g. "2 cups, sifted") - stored as-is in

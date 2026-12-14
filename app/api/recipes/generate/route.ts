@@ -15,13 +15,13 @@ export async function POST(request: Request) {
     typeof body?.haveIngredients === "string" ? body.haveIngredients.trim() : "";
   const direction = typeof body?.direction === "string" ? body.direction.trim() : "";
 
-  if (!haveIngredients && !direction) {
-    return NextResponse.json(
-      { message: "Enter at least one of: ingredients you have, or a direction for the dish." },
-      { status: 400 }
-    );
-  }
-
+  // No "at least one of these is required" check here on purpose - the
+  // discovery form (cuisine + calories, no ingredients) can validly submit
+  // both haveIngredients and direction empty (cuisine left on "Any", no
+  // calorie target) for a fully random recipe; generateRecipe already
+  // handles that fully-empty case. The shopping-list form enforces
+  // ingredients client-side instead, since listing what's on hand is the
+  // whole point of that page specifically.
   if (
     haveIngredients.length > MAX_GENERATION_INPUT_LENGTH ||
     direction.length > MAX_GENERATION_INPUT_LENGTH
