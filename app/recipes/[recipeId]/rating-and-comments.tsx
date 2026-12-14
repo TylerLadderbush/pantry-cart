@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { aggregateStars } from "@/lib/stars";
+import { usePromptDialog } from "@/app/_components/use-prompt-dialog";
 
 type RatingSummary = {
   average: number;
@@ -37,6 +38,17 @@ export default function RatingAndComments({
   const [commentBody, setCommentBody] = useState("");
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reportSuccessMessage, setReportSuccessMessage] = useState<string | null>(null);
+  const { promptForText, dialog: reportDialog } = usePromptDialog();
+
+  // Same self-clearing pattern as the favorites page's undo banner - a
+  // brief, dismissible confirmation instead of a second native alert()
+  // stacked right after the report popup closes.
+  useEffect(() => {
+    if (!reportSuccessMessage) return;
+    const timer = setTimeout(() => setReportSuccessMessage(null), 4000);
+    return () => clearTimeout(timer);
+  }, [reportSuccessMessage]);
 
   // Optimistic math: moves the user's old contribution (if any) out of the
   // running total and the new one in, so the displayed average updates
@@ -107,7 +119,9 @@ export default function RatingAndComments({
   }
 
   async function reportComment(commentId: string) {
-    const reason = window.prompt("Why are you reporting this comment?");
+    const reason = await promptForText("Why are you reporting this comment?", {
+      submitLabel: "Submit Report",
+    });
     if (!reason || !reason.trim()) return;
 
     setError(null);
@@ -122,11 +136,13 @@ export default function RatingAndComments({
       setError(body?.message ?? "Could not submit the report.");
       return;
     }
-    window.alert("Report submitted. Thanks for letting us know.");
+    setReportSuccessMessage("Report submitted. Thanks for letting us know.");
   }
 
   async function reportRecipe() {
-    const reason = window.prompt("Why are you reporting this recipe?");
+    const reason = await promptForText("Why are you reporting this recipe?", {
+      submitLabel: "Submit Report",
+    });
     if (!reason || !reason.trim()) return;
 
     setError(null);
@@ -141,11 +157,12 @@ export default function RatingAndComments({
       setError(body?.message ?? "Could not submit the report.");
       return;
     }
-    window.alert("Report submitted. Thanks for letting us know.");
+    setReportSuccessMessage("Report submitted. Thanks for letting us know.");
   }
 
   return (
     <section className="rounded-lg border bg-white p-4">
+      {reportDialog}
       <div className="mb-2 flex items-center justify-between">
         <h2 className="text-lg font-semibold">Rating & Comments</h2>
         <button
@@ -156,6 +173,12 @@ export default function RatingAndComments({
           Report this recipe
         </button>
       </div>
+
+      {reportSuccessMessage && (
+        <div className="mb-4 rounded-lg border bg-green-50 px-4 py-2 text-sm text-green-800">
+          {reportSuccessMessage}
+        </div>
+      )}
 
       <div className="mb-4">
         <div className="flex items-center gap-2">

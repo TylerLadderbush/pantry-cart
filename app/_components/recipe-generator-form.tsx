@@ -44,7 +44,7 @@ function toViewData(recipe: GeneratedRecipe, imageUrl: string): RecipeViewData {
 // is the list of what they still need to buy - see RecipeView's
 // shoppingListFirst prop, which puts that list ahead of the recipe itself.
 export default function RecipeGeneratorForm({ heading }: { heading: string }) {
-  const { pending, saving, error, setError, preview, generate, save } = useRecipePreview();
+  const { pending, saving, error, setError, preview, generate, save, dialog } = useRecipePreview();
   const [haveIngredients, setHaveIngredients] = useState("");
   const [direction, setDirection] = useState("");
   const [maxCalories, setMaxCalories] = useState("");
@@ -67,6 +67,7 @@ export default function RecipeGeneratorForm({ heading }: { heading: string }) {
 
   return (
     <div className="flex flex-col gap-6">
+      {dialog}
       <h1 className="text-3xl font-bold">{heading}</h1>
       <p className="text-sm text-gray-600">
         Tell us what you already have and we&apos;ll build a recipe around it, plus a short list

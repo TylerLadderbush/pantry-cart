@@ -44,7 +44,7 @@ function toViewData(recipe: GeneratedRecipe, imageUrl: string): RecipeViewData {
 // and the AI invents something new in that direction. Leaving cuisine on
 // "Any" and calories blank is a fully valid, fully random request.
 export default function RecipeDiscoveryForm({ heading }: { heading: string }) {
-  const { pending, saving, error, preview, generate, save } = useRecipePreview();
+  const { pending, saving, error, preview, generate, save, dialog } = useRecipePreview();
   const [cuisine, setCuisine] = useState("");
   const [maxCalories, setMaxCalories] = useState("");
 
@@ -59,6 +59,7 @@ export default function RecipeDiscoveryForm({ heading }: { heading: string }) {
 
   return (
     <div className="flex flex-col gap-6">
+      {dialog}
       <h1 className="text-3xl font-bold">{heading}</h1>
       <p className="text-sm text-gray-600">
         Pick a cuisine and a calorie target (or leave both open) and let the AI surprise you with
