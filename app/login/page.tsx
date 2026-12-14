@@ -36,7 +36,7 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-stone-50 px-6 py-12 text-gray-900">
+    <main className="flex min-h-screen flex-col items-center justify-center bg-green-100 px-6 py-12 text-gray-900">
       <Link href="/" className="mb-8 text-3xl font-bold text-green-700">
         PantryCart
       </Link>

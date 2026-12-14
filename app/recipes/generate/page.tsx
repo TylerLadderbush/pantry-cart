@@ -10,7 +10,7 @@ export default async function GenerateRecipePage() {
   }
 
   return (
-    <main className="min-h-screen bg-stone-50 text-gray-900">
+    <main className="min-h-screen bg-green-100 text-gray-900">
       <AppHeader />
 
       <article className="mx-auto max-w-7xl px-8 py-10">

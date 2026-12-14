@@ -266,7 +266,7 @@ export default function AdminDashboard({
           value={userQuery}
           onChange={(event) => setUserQuery(event.target.value)}
           placeholder="Search by username, display name, or email..."
-          className="w-full max-w-sm rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-700"
+          className="w-full max-w-sm rounded border bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-700"
         />
         {visibleUsers.length === 0 && (
           <p className="text-sm text-gray-500">No users match &quot;{userQuery}&quot;.</p>

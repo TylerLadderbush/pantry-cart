@@ -30,7 +30,7 @@ export default function Home() {
   }
 
   return (
-    <main className="min-h-screen bg-stone-50 text-gray-900">
+    <main className="min-h-screen bg-green-100 text-gray-900">
 
       {/* Header */}
       <header className="border-b bg-white">

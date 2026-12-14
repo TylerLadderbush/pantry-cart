@@ -25,6 +25,12 @@ export default async function AppHeader() {
             PantryCart
           </Link>
           <Link
+            href="/recipes/new"
+            className="text-sm font-semibold text-gray-700 hover:text-green-700"
+          >
+            Create Recipe
+          </Link>
+          <Link
             href="/recipes/generate"
             className="text-sm font-semibold text-gray-700 hover:text-green-700"
           >

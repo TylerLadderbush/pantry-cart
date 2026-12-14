@@ -199,16 +199,16 @@ export default function RecipeSearch({
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <div className="flex flex-col gap-1">
-            <label htmlFor="cuisine" className="text-sm font-medium text-gray-700">
+            <label htmlFor="cuisine" className="text-xs font-medium text-gray-700">
               Cuisine
             </label>
             <select
               id="cuisine"
               value={cuisine}
               onChange={(event) => setCuisine(event.target.value)}
-              className="rounded border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-green-700"
+              className="rounded border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-700"
             >
               <option value="">Any</option>
               {CUISINES.map((option) => (
@@ -220,14 +220,14 @@ export default function RecipeSearch({
           </div>
 
           <div className="flex flex-col gap-1">
-            <label htmlFor="diet" className="text-sm font-medium text-gray-700">
+            <label htmlFor="diet" className="text-xs font-medium text-gray-700">
               Diet
             </label>
             <select
               id="diet"
               value={diet}
               onChange={(event) => setDiet(event.target.value)}
-              className="rounded border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-green-700"
+              className="rounded border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-700"
             >
               <option value="">Any</option>
               {DIETS.map((option) => (
@@ -239,8 +239,8 @@ export default function RecipeSearch({
           </div>
 
           <div className="flex flex-col gap-1">
-            <label htmlFor="maxCalories" className="text-sm font-medium text-gray-700">
-              Max calories (optional)
+            <label htmlFor="maxCalories" className="text-xs font-medium text-gray-700">
+              Max calories
             </label>
             <input
               id="maxCalories"
@@ -249,24 +249,48 @@ export default function RecipeSearch({
               value={maxCalories}
               onChange={(event) => setMaxCalories(event.target.value)}
               placeholder="e.g. 500"
-              className="rounded border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-green-700"
+              className="rounded border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-700"
             />
           </div>
-        </div>
 
-        <div className="flex flex-col gap-2">
-          <span className="text-sm font-medium text-gray-700">Allergies / Intolerances</span>
-          <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {INTOLERANCES.map((option) => (
-              <label key={option} className="flex items-center gap-1.5 text-sm text-gray-700">
-                <input
-                  type="checkbox"
-                  checked={selectedIntolerances.includes(option)}
-                  onChange={() => toggleIntolerance(option)}
-                />
-                {option}
-              </label>
-            ))}
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-gray-700">Allergies</span>
+            {/* Native <details>/<summary> - a dropdown checklist with no
+                open/close state of our own to manage, keeping the filter
+                row compact instead of the full-width wrapped checkbox list
+                this replaces. Known tradeoff: unlike a custom popover, it
+                doesn't close on an outside click - only by clicking the
+                summary again - which is an acceptable simplicity/robustness
+                tradeoff here. */}
+            <details className="relative">
+              <summary className="flex cursor-pointer list-none items-center justify-between rounded border bg-white px-2.5 py-1.5 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-green-700 [&::-webkit-details-marker]:hidden">
+                <span>
+                  {selectedIntolerances.length > 0
+                    ? `${selectedIntolerances.length} selected`
+                    : "Any"}
+                </span>
+                <span aria-hidden="true" className="text-gray-400">
+                  ▾
+                </span>
+              </summary>
+              <div className="absolute z-10 mt-1 w-full min-w-40 rounded border bg-white p-2 shadow-lg">
+                <div className="flex flex-col gap-1">
+                  {INTOLERANCES.map((option) => (
+                    <label
+                      key={option}
+                      className="flex items-center gap-1.5 whitespace-nowrap text-sm text-gray-700"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedIntolerances.includes(option)}
+                        onChange={() => toggleIntolerance(option)}
+                      />
+                      {option}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 
